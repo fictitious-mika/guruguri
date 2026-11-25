@@ -271,6 +271,13 @@ input.txt{width:100%;min-width:0;margin-top:10px;border:1px solid var(--line);ba
       <div class="bar" id="bar" hidden><i id="barFill"></i></div>
     </div>
 
+    <!-- 診断用：どこに何秒かかったか。原因の特定が終わったら、この枠ごと削除できます -->
+    <details class="fold" id="diagBox"><summary>計測結果（診断用）</summary><div id="diagBody">
+      <p class="note" style="margin-top:0">「コースを探す」を押したあとの、各段階の所要時間です。①が長ければ道路データの取得、②③が長ければ端末側の計算です。</p>
+      <div class="row" style="margin:8px 0"><button class="btn small" id="diagCopy" type="button">結果をコピー</button><button class="btn small danger" id="diagClear" type="button">消す</button></div>
+      <pre id="diagPre" style="white-space:pre-wrap;word-break:break-all;font-size:11px;line-height:1.5;margin:0;max-height:320px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px"></pre>
+    </div></details>
+
     <section id="results" hidden aria-labelledby="h-res">
       <h2 id="h-res">おすすめコース</h2>
       <div class="cands" id="cands"></div>
@@ -935,6 +942,35 @@ async function planLoops(G, opt, progress){
 <script>
 /* ---------- 画面 ---------- */
 const $ = id => document.getElementById(id);
+
+/* ---------- 診断：どこに何秒かかっているかを記録して、画面の「計測結果」に出す ---------- */
+const DIAG = {log:[], run:0};
+// kind: 項目名 / ms: かかった時間 / detail: 補足 / major: 太字にする大きな区切り
+function dlog(kind, ms, detail, major){
+  DIAG.log.push({n:++DIAG.run, t:new Date(), kind, ms, detail:detail || '', major:!!major});
+  if(DIAG.log.length > 80) DIAG.log.shift();
+  renderDiag();
+}
+function dnote(text){ DIAG.log.push({n:++DIAG.run, t:new Date(), kind:text, ms:null, detail:'', major:true, head:true}); if(DIAG.log.length > 80) DIAG.log.shift(); renderDiag(); }
+function diagText(){
+  const nav = navigator.userAgent, cores = navigator.hardwareConcurrency || '?', mem = navigator.deviceMemory || '?', conn = (navigator.connection && navigator.connection.effectiveType) || '?';
+  const lines = ['【ぐるり散歩 計測結果】'+new Date().toLocaleString('ja-JP'), '端末: '+nav, 'CPUコア数: '+cores+' / メモリ(GB目安): '+mem+' / 回線: '+conn, ''];
+  for(const e of DIAG.log){
+    lines.push(e.head ? '■ '+e.kind : (e.t.toLocaleTimeString('ja-JP')+'  '+e.kind+(e.ms != null ? '  '+(e.ms/1000).toFixed(2)+'秒' : '')+(e.detail ? '  ｜'+e.detail : '')));
+  }
+  return lines.join('\n');
+}
+function renderDiag(){
+  const box = document.getElementById('diagBody'); if(!box) return;
+  const pre = document.getElementById('diagPre'); if(pre) pre.textContent = diagText();
+}
+// 道路データのグラフ化（時間を測る）
+function buildGraphTimed(label){
+  const t = performance.now();
+  const g = buildGraph(S.osm, S.home);
+  dlog('グラフ構築（道路データ→計算用データ）'+(label || ''), performance.now()-t, '道路の点 '+g.n+'個・道路の線 '+g.m+'本', true);
+  return g;
+}
 // 道路データ（Overpass）の公開サーバー。上から順に使い、混んでいれば次へ切り替える
 const ENDPOINTS = ['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter'];
 const GROUP_META = [
@@ -1277,19 +1313,24 @@ async function cachePut(entry){
 
 // 範囲 area の道路・緑地・施設を取る。2点が違えば、2点を結ぶ線から R m 以内の帯状の範囲になる（Overpass の around は線にも使える）
 // timeoutSec はサーバー側の打ち切り時間。短いほど混んだサーバーに受け付けられやすい
-function overpassQuery(area, timeoutSec){
+function overpassQuery(area, timeoutSec, kind){
   const pts = (area.lat2 === area.lat && area.lon2 === area.lon) ? area.lat+','+area.lon : area.lat+','+area.lon+','+area.lat2+','+area.lon2;
   const a = '(around:'+area.R+','+pts+')';
+  if(kind !== 'env'){
+    // 道路だけ。軽いので数秒〜十数秒で返る。コース探索に必要な最小限のデータ
+    return '[out:json][timeout:'+timeoutSec+'];'
+      + 'way["highway"~"^(footway|path|pedestrian|cycleway|track|steps|bridleway|living_street|residential|service|unclassified|road|tertiary|tertiary_link|secondary|secondary_link|primary|primary_link|trunk|trunk_link)$"]["area"!="yes"]["service"!~"^(driveway|parking_aisle|drive-through)$"]'+a+'->.r;'
+      + '(.r; .r >;);out body qt;';
+  }
+  // 公園・緑・水辺・田畑・木・トイレなどの施設。重いので、道路のあとで取る（なくてもコースは探せる）
   return '[out:json][timeout:'+timeoutSec+'];('
-    + 'way["highway"~"^(footway|path|pedestrian|cycleway|track|steps|bridleway|living_street|residential|service|unclassified|road|tertiary|tertiary_link|secondary|secondary_link|primary|primary_link|trunk|trunk_link)$"]["area"!="yes"]["service"!~"^(driveway|parking_aisle|drive-through)$"]'+a+';'
     + 'way["leisure"~"^(park|garden|nature_reserve)$"]'+a+';'
     + 'way["landuse"~"^(forest|grass|meadow|recreation_ground|village_green|farmland|orchard|allotments|paddy|vineyard)$"]'+a+';'
     + 'way["natural"~"^(wood|scrub|grassland|wetland|water|coastline|tree_row)$"]'+a+';'
     + 'way["waterway"~"^(river|stream|canal)$"]'+a+';'
-    + 'node["natural"="tree"]'+a+';'                                                     // 街路樹など1本ずつの木（並木・木陰の判定に使う）
-    + 'relation["leisure"~"^(park|garden|nature_reserve)$"]'+a+';'                       // 公園は小さいので、範囲外の部分も含めて丸ごと取る
+    + 'node["natural"="tree"]'+a+';'
+    + 'relation["leisure"~"^(park|garden|nature_reserve)$"]'+a+';'
     + ')->.a;'
-    // 川・湖・森・田畑の関係（relation）は範囲のはるか外まで続くことがあり、丸ごと取ると重い。関係そのものと、範囲内にあるメンバーの線だけ取る
     + '(relation["natural"~"^(wood|wetland|water)$"]'+a+';'
     + 'relation["landuse"~"^(forest|grass|meadow|recreation_ground|farmland|orchard|allotments|paddy|vineyard)$"]'+a+';)->.big;'
     + 'way(r.big)'+a+'->.bw;'
@@ -1304,53 +1345,65 @@ function overpassQuery(area, timeoutSec){
 //   ・試行ごとの打ち切り時間（秒）。1回目は短め。時間切れなら同じサーバーで長めに再試行する（2回目はサーバーの処理が温まっていて速い）
 //   ・サーバーが混んでいる（429/503/504）か通信できないときは、すぐ別のサーバーに切り替える。同じサーバーで2回時間切れになっても切り替える
 //   ・同時に2つ送らない（公開サーバーは1つの端末からの同時実行を2つまでに制限していて、超えると断られる）
-const FETCH_PLAN = [45, 90, 150, 150];
+const ROADS_PLAN = [30, 50, 80, 80];     // 道路だけの取得。軽いので短めに切って、早めに別のサーバーへ
+const ENV_PLAN = [60, 120];              // 公園・水辺などの後追い取得。失敗してもコース探索はできる
 let sleep = ms => new Promise(r => setTimeout(r, ms));
 // rec.say(msg) で進み具合を画面に出す。失敗したときは err.kind に 'busy' / 'timeout' / 'network' / 'empty' / 'other' を入れて投げる
-async function fetchOsm(area, rec){
+async function fetchOsm(area, rec, kind, ext){
+  const PLAN = kind === 'env' ? ENV_PLAN : ROADS_PLAN, label = kind === 'env' ? '公園・水辺' : '道路';
   let server = 0, slowOnSame = 0, lastErr = null;
-  for(let attempt = 0; attempt < FETCH_PLAN.length; attempt++){
-    const timeoutSec = FETCH_PLAN[attempt], url = ENDPOINTS[server], t0 = Date.now();
+  for(let attempt = 0; attempt < PLAN.length; attempt++){
+    if(ext && ext.signal.aborted) throw Object.assign(new Error('cancel'), {kind:'cancel'});
+    const timeoutSec = PLAN[attempt], url = ENDPOINTS[server], t0 = Date.now();
     const ctl = new AbortController();
-    const kill = setTimeout(() => ctl.abort(), (timeoutSec + 45)*1000);                  // サーバー側の打ち切りより、受信の時間ぶん長く待つ
-    const tick = setInterval(() => rec.say(rec.where+'の道路データを取得しています…（'+(attempt+1)+'回目、'+Math.round((Date.now()-t0)/1000)+'秒）'
-      + (attempt ? '' : ' 初回は時間がかかります。次回からは保存したデータを使います')), 1000);
-    rec.say(rec.where+'の道路データを取得しています…（'+(attempt+1)+'回目）');
-    let kind = 'other', wait = 2000;
+    const onExt = () => ctl.abort(); if(ext) ext.signal.addEventListener('abort', onExt);
+    const kill = setTimeout(() => ctl.abort(), (timeoutSec + 30)*1000);                  // サーバー側の打ち切りより、受信の時間ぶん長く待つ
+    const tick = setInterval(() => rec.say(rec.where+'の'+label+'データを取得しています…（'+(attempt+1)+'回目、'+Math.round((Date.now()-t0)/1000)+'秒）'
+      + (attempt ? '' : ' 初回だけ時間がかかります。次回からは保存したデータを使います')), 1000);
+    rec.say(rec.where+'の'+label+'データを取得しています…（'+(attempt+1)+'回目）');
+    let kind2 = 'other', wait = 2000;
     try{
-      const r = await fetch(url, {method:'POST', body:'data='+encodeURIComponent(overpassQuery(area, timeoutSec)),
+      const r = await fetch(url, {method:'POST', body:'data='+encodeURIComponent(overpassQuery(area, timeoutSec, kind)),
         headers:{'Content-Type':'application/x-www-form-urlencoded'}, signal:ctl.signal});
       if(r.status === 429 || r.status === 503 || r.status === 504) throw Object.assign(new Error('HTTP '+r.status), {kind:'busy'});
       if(!r.ok) throw Object.assign(new Error('HTTP '+r.status), {kind:'other', fatal:true});   // 400 などはクエリの問題なので試し直しても同じ
+      const tHead = Date.now()-t0;                                                       // 診断：応答が返り始めるまで
       const text = await r.text();
+      const tBody = Date.now()-t0;                                                       // 診断：本体を受け取り終えるまで
       const json = JSON.parse(text);
-      if(json.elements && json.elements.length) return {json, text};
+      if(kind === 'env' && !json.remark && json.elements) return {json, text};             // 公園などが1つもない範囲もある
+      if(json.elements && json.elements.length){
+        dlog('　└ '+label+' '+(attempt+1)+'回目 成功', tBody, new URL(url).host+'｜応答開始 '+(tHead/1000).toFixed(1)+'秒・受信完了 '+(tBody/1000).toFixed(1)+'秒｜'+(text.length/1048576).toFixed(1)+'MB');
+        return {json, text};
+      }
       if(json.remark && /timed out/i.test(json.remark)) throw Object.assign(new Error(json.remark), {kind:'timeout'});
       if(json.remark) throw Object.assign(new Error(json.remark), {kind:'busy'});          // メモリ不足など、サーバー側の都合
       throw Object.assign(new Error('empty'), {kind:'empty', fatal:true});                 // 本当に何もない範囲
     }catch(err){
       clearTimeout(kill); clearInterval(tick);
-      if(err.name === 'AbortError') kind = 'timeout';
-      else if(err.kind) kind = err.kind;
-      else if(err instanceof TypeError) kind = 'network';                                   // 通信できない・CORSで読めない応答
-      lastErr = Object.assign(err, {kind});
+      if(ext && ext.signal.aborted) throw Object.assign(err, {kind:'cancel'});               // 別の範囲を優先するため中止された
+      if(err.name === 'AbortError') kind2 = 'timeout';
+      else if(err.kind) kind2 = err.kind;
+      else if(err instanceof TypeError) kind2 = 'network';                                   // 通信できない・CORSで読めない応答
+      lastErr = Object.assign(err, {kind:kind2});
+      dlog('　└ '+label+' '+(attempt+1)+'回目 失敗', Date.now()-t0, new URL(url).host+'｜'+({busy:'混雑・制限', timeout:'時間切れ', network:'通信エラー', empty:'データなし', other:'その他'}[kind2] || kind2)+'（'+(err.message || '')+'）');
       if(err.fatal) break;
-      if(kind === 'timeout' && ++slowOnSame < 2){ wait = 3000; }                           // 遅いだけなら同じサーバーで長めにもう一度
-      else { server = (server + 1) % ENDPOINTS.length; slowOnSame = 0; wait = kind === 'busy' ? 8000 : 3000; }
-      if(attempt + 1 < FETCH_PLAN.length){
-        const why = kind === 'busy' ? 'サーバーが混んでいます' : kind === 'timeout' ? '時間切れでした' : '通信に失敗しました';
+      if(kind2 === 'timeout' && ++slowOnSame < 2){ wait = 3000; }                           // 遅いだけなら同じサーバーで長めにもう一度
+      else { server = (server + 1) % ENDPOINTS.length; slowOnSame = 0; wait = kind2 === 'busy' ? 5000 : 2000; }
+      if(attempt + 1 < PLAN.length){
+        const why = kind2 === 'busy' ? 'サーバーが混んでいます' : kind2 === 'timeout' ? '時間切れでした' : '通信に失敗しました';
         rec.say(why+'。'+Math.round(wait/1000)+'秒待って、もう一度試します…（'+(attempt+2)+'回目）');
         await sleep(wait);
       }
       continue;
-    }finally{ clearTimeout(kill); clearInterval(tick); }
+    }finally{ clearTimeout(kill); clearInterval(tick); if(ext) ext.signal.removeEventListener('abort', onExt); }
   }
   throw lastErr || Object.assign(new Error('fetch failed'), {kind:'other'});
 }
 // 取得に失敗したときの案内
 function fetchFailText(e){
   const k = e && e.kind;
-  if(k === 'busy' || k === 'timeout') return '道路データのサーバーが混んでいて取得できませんでした（'+FETCH_PLAN.length+'回試しました）。少し待ってからもう一度お試しください。';
+  if(k === 'busy' || k === 'timeout') return '道路データのサーバーが混んでいて取得できませんでした（'+ROADS_PLAN.length+'回試しました）。少し待ってからもう一度お試しください。';
   if(k === 'empty') return 'この範囲には道路データがありませんでした。出発地の位置を確認してください。';
   return '道路データを取得できませんでした。通信状況を確認して、もう一度お試しください。';
 }
@@ -1373,6 +1426,169 @@ function covers(c, need){
   return true;
 }
 
+/*TILES-START*/
+/* ---------- 区画データ（自前の地図データ。あれば Overpass より先に使う） ---------- */
+// データは guruguri-data リポジトリが作る（毎月更新）。一覧が取れない・範囲外・取得に失敗したときは、今までどおり Overpass を使う
+const TILE = {base:'https://fictitious-mika.github.io/guruguri-data/', man:null, manP:null, cache:new Map()};   // base を空にすると、区画データを使わない
+const POI_TAGS = [{amenity:'toilets'}, {amenity:'vending_machine'}, {shop:'convenience'}, {amenity:'bench'}, {amenity:'cafe'}, {amenity:'restaurant'}, {shop:'supermarket'}, {shop:'chemist'}];   // 変換スクリプトの POI_TYPES と同じ並び
+const ENV_TAGS = {G:{leisure:'park'}, W:{natural:'wood'}, F:{landuse:'farmland'}, A:{natural:'water'}, R:{waterway:'river'}, C:{natural:'coastline'}, T:{natural:'tree_row'}};
+const TREE_TAGS = {natural:'tree'};
+const tNode = (la, lo) => (la - 20000000)*40000000 + (lo - 122000000);       // 座標から点の番号を作る（同じ座標＝同じ点）。道路は 1〜、公園など・木・施設は別の番号帯にして、重ならないようにする
+
+// 起動時に、どの区画があるかの一覧を読む。取れなければ null（Overpass だけで動く）
+function tileInit(){
+  if(TILE.manP) return TILE.manP;
+  TILE.manP = (async () => {
+    if(!TILE.base) return null;
+    const t0 = performance.now();
+    try{
+      const r = await fetch(TILE.base+'index.json', {cache:'no-cache'});
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      const m = await r.json();
+      if(m.v !== 1 || !Array.isArray(m.bbox)) throw new Error('形式が違います');
+      m.rs = new Set(m.roads); m.es = new Set(m.env); m.cs = new Set(m.coarse);
+      m.g6 = Math.round(m.g*1e6); m.c6 = Math.round(m.c*1e6);
+      TILE.man = m;
+      dlog('区画データの一覧', performance.now()-t0, '道路 '+m.roads.length+'区画・作成日 '+m.built, true);
+    }catch(e){
+      TILE.man = null;
+      dlog('区画データの一覧 取得できず（Overpassで動きます）', performance.now()-t0, (e && e.message) || String(e));
+    }
+    return TILE.man;
+  })();
+  return TILE.manP;
+}
+
+// 範囲 area（円または帯）に必要な区画の一覧。対象範囲の外なら null
+function tileNeed(area){
+  const m = TILE.man; if(!m) return null;
+  const ky = 110574, kx = 111320*Math.cos(area.lat*Math.PI/180);
+  const R = area.R + 700;                                                   // 範囲の端で、隣の区画から始まる線分を取りこぼさないための余裕
+  const south = Math.min(area.lat, area.lat2) - R/ky, north = Math.max(area.lat, area.lat2) + R/ky;
+  const west = Math.min(area.lon, area.lon2) - R/kx, east = Math.max(area.lon, area.lon2) + R/kx;
+  const [w, s, e, n] = m.bbox;
+  if(south < s || north > n || west < w || east > e) return null;
+  const bx = (area.lon2-area.lon)*kx, by = (area.lat2-area.lat)*ky;
+  const need = {roads:[], env:[], coarse:[]};
+  const scan = (size6, set, out) => {
+    const y0 = Math.floor(Math.round(south*1e6)/size6), y1 = Math.floor(Math.round(north*1e6)/size6);
+    const x0 = Math.floor(Math.round(west*1e6)/size6), x1 = Math.floor(Math.round(east*1e6)/size6);
+    const half = Math.hypot(size6/1e6*ky, size6/1e6*kx)/2;
+    for(let iy=y0; iy<=y1; iy++) for(let ix=x0; ix<=x1; ix++){
+      const key = iy+'/'+ix; if(!set.has(key)) continue;
+      const cy = ((iy+0.5)*size6/1e6 - area.lat)*ky, cx = ((ix+0.5)*size6/1e6 - area.lon)*kx;
+      if(ptSegDist(cx, cy, 0, 0, bx, by) > R + half) continue;           // 帯のとき、線から遠い区画は読まない
+      out.push(key);
+    }
+  };
+  scan(m.g6, m.rs, need.roads); scan(m.g6, m.es, need.env); scan(m.c6, m.cs, need.coarse);
+  return need;
+}
+
+// 区画ファイルを1つ取る（取れた分はしばらく覚えておく）。kind: r 道路 / e 公園など / c 大きな公園など
+function tileGet(kind, key){
+  const id = kind+'/'+key;
+  let p = TILE.cache.get(id);
+  if(p) return p;
+  p = fetch(TILE.base+id+'.json').then(r => { if(!r.ok) throw new Error('HTTP '+r.status+' '+id); return r.json(); });
+  p.catch(() => TILE.cache.delete(id));
+  TILE.cache.set(id, p);
+  if(TILE.cache.size > 150) TILE.cache.delete(TILE.cache.keys().next().value);
+  return p;
+}
+
+// 区画 → Overpass と同じ形の要素（buildGraph がそのまま読める）。交点タグ付きの点を先に入れて、同じ座標の点で上書きされないようにする
+function tileRoadsToElements(tiles){
+  const out = [], seen = new Set(); let wid = 0;
+  for(const t of tiles) for(const [la, lo, tags] of t.n){
+    const id = tNode(la, lo); if(seen.has(id)) continue;
+    seen.add(id); out.push({type:'node', id, lat:la/1e6, lon:lo/1e6, tags});
+  }
+  for(const t of tiles) for(const w of t.w){
+    const nodes = []; let la = w[1], lo = w[2];
+    const add = () => { const id = tNode(la, lo); nodes.push(id); if(!seen.has(id)){ seen.add(id); out.push({type:'node', id, lat:la/1e6, lon:lo/1e6}); } };
+    add();
+    for(let i = 3; i < w.length; i += 2){ la += w[i]; lo += w[i+1]; add(); }
+    out.push({type:'way', id:++wid, nodes, tags:t.k[w[0]]});
+  }
+  return out;
+}
+function tileEnvToElements(fineTiles, coarseTiles){
+  const out = [], seen = new Set(), seenPoly = new Set(); let wid = 8e15;
+  const en = (la, lo) => { const id = tNode(la, lo) + 2e15; if(!seen.has(id)){ seen.add(id); out.push({type:'node', id, lat:la/1e6, lon:lo/1e6}); } return id; };
+  const run = (a, i) => { const nodes = []; let la = a[i], lo = a[i+1]; nodes.push(en(la, lo)); for(let k = i+2; k < a.length; k += 2){ la += a[k]; lo += a[k+1]; nodes.push(en(la, lo)); } return nodes; };
+  const poly = a => { if(seenPoly.has(a[1])) return; seenPoly.add(a[1]); out.push({type:'way', id:++wid, nodes:run(a, 2), tags:ENV_TAGS[a[0]]}); };
+  for(const t of fineTiles){
+    for(const l of t.l) out.push({type:'way', id:++wid, nodes:run(l, 1), tags:ENV_TAGS[l[0]]});
+    for(const a of t.a) poly(a);
+    for(let i = 0; i < t.t.length; i += 2) out.push({type:'node', id:tNode(t.t[i], t.t[i+1]) + 4e15, lat:t.t[i]/1e6, lon:t.t[i+1]/1e6, tags:TREE_TAGS});
+    for(const [la, lo, ti, nm] of t.p) out.push({type:'node', id:tNode(la, lo) + 6e15 + ti, lat:la/1e6, lon:lo/1e6, tags:nm ? {...POI_TAGS[ti], name:nm} : POI_TAGS[ti]});
+  }
+  for(const t of coarseTiles) for(const a of t.a) poly(a);
+  return out;
+}
+async function tileLoadRoads(need){
+  return {elements: tileRoadsToElements(await Promise.all(need.roads.map(k => tileGet('r', k))))};
+}
+// 道路のあと、公園・水辺・木・施設を足す。取れなければ Overpass で取り直す
+function startEnvTiles(base, area, need){
+  const t0 = performance.now();
+  S.envJob = null;
+  S.envP = (async () => {
+    try{
+      const [fine, coarse] = await Promise.all([Promise.all(need.env.map(k => tileGet('e', k))), Promise.all(need.coarse.map(k => tileGet('c', k)))]);
+      if(S.osm !== base) return;                                            // 取っている間に別の範囲へ切り替わった
+      const els = tileEnvToElements(fine, coarse);
+      base.elements = base.elements.concat(els);
+      resetGraph();
+      dlog('公園・水辺・施設の追加（区画データ）', performance.now()-t0, need.env.length+'+'+need.coarse.length+'区画・要素'+els.length+'個を追加', true);
+      if(!busy){
+        if(S.routes && S.routes.length) setStatus('公園・水辺・トイレなどの情報を追加しました。もう一度探すと、コースに反映されます。');
+        await tick(); if(!S.G && S.osm === base && S.home && !busy) S.G = buildGraphTimed('（追加後）');
+      }
+    }catch(err){
+      dlog('公園・水辺・施設（区画データ）失敗。Overpassで取り直します', performance.now()-t0, (err && err.message) || String(err));
+      if(S.osm === base) startEnv(base, area);
+      if(S.envP) await S.envP.catch(() => {});
+    }
+  })();
+}
+/*TILES-END*/
+
+const cacheId = a => [a.lat.toFixed(5), a.lon.toFixed(5), a.lat2.toFixed(5), a.lon2.toFixed(5), a.R].join(',');
+const needsEnv = () => !!(S.greenPref || S.shadePref || S.farmPref);   // 緑・木陰・田畑の好みを選んでいるときだけ、公園などのデータを待つ
+// 公園・水辺・施設を裏で取り、届いたら道路データに足す。失敗してもコース探索はできる
+function startEnv(base, a){
+  const job = {ctl:new AbortController()};
+  S.envJob = job;
+  const rec = {where:'周辺', say:() => {}};
+  const t0 = performance.now();
+  S.envP = (async () => {
+    try{
+      const {json, text} = await fetchOsm(a, rec, 'env', job.ctl);
+      if(S.osm !== base) return;                                          // 取っている間に別の範囲へ切り替わった
+      base.elements = base.elements.concat(json.elements);
+      resetGraph();
+      dlog('公園・水辺・施設の追加取得', performance.now()-t0, (text.length/1048576).toFixed(1)+'MB・要素'+json.elements.length+'個を追加', true);
+      cachePut({id:cacheId(a), v:DATA_VER, lat:a.lat, lon:a.lon, lat2:a.lat2, lon2:a.lon2, R:a.R, t:Date.now(), text:JSON.stringify(base), envDone:true});
+      if(!busy){
+        if(S.routes && S.routes.length) setStatus('公園・水辺・トイレなどの情報を追加しました。もう一度探すと、コースに反映されます。');
+        await tick(); if(!S.G && S.osm === base && S.home && !busy) S.G = buildGraphTimed('（追加後）');
+      }
+    }catch(err){
+      if(!(err && err.kind === 'cancel')) dlog('公園・水辺・施設の追加取得 失敗（道路だけで探します）', performance.now()-t0, (err && err.message) || '');
+    }finally{ if(S.envJob === job) S.envJob = null; }
+  })();
+}
+// 緑の道などを優先する設定のときだけ、公園などのデータが届くのを待つ
+async function waitEnvIfNeeded(){
+  if(!needsEnv() || !S.envP) return;
+  const t = performance.now();
+  setStatus('公園・水辺などの情報を取得しています…（「緑・木陰・田畑」の設定を使うため待っています）');
+  await S.envP.catch(() => {});
+  dlog('① + 公園・水辺の待ち時間（優先設定ありのとき）', performance.now()-t, '', true);
+}
+
 // 範囲 area の道路データを用意する。手持ち → 保存データ（IndexedDB）→ サーバー、の順。quiet なら画面に経過を出さない
 async function ensureOsm(area, quiet){
   if(S.osm && covers(S.osmArea, area)) return S.osm;
@@ -1382,23 +1598,46 @@ async function ensureOsm(area, quiet){
     await S.inflight.p.catch(() => {});                                                           // 同時に2つ送らず、順番に
     return ensureOsm(area, quiet);
   }
+  if(S.envJob){ S.envJob.ctl.abort(); S.envJob = null; }                 // 後追いの取得は、別の範囲の道路取得を優先してやめる
   const band = area.lat2 !== area.lat || area.lon2 !== area.lon;        // 出発地と行き先を結ぶ帯状の範囲
   const rec = {lat:area.lat, lon:area.lon, lat2:area.lat2, lon2:area.lon2, R:area.R, verbose:!quiet, p:null,
     where: band ? (area.name || '出発地から行き先まで') : '周辺'};
   rec.say = msg => { if(rec.verbose) setStatus(msg); };
   rec.p = (async () => {
+    await tileInit();
+    const need = tileNeed(area);                                           // 自前の区画データでまかなえる範囲か
+    if(need){
+      try{
+        const tt = performance.now();
+        rec.say('道路データを読み込んでいます…');
+        const json = await tileLoadRoads(need);
+        dlog('道路データ取得（区画データ）', performance.now()-tt, need.roads.length+'区画・要素'+json.elements.length+'個・半径'+area.R+'m'+(quiet ? '（先読み）' : ''), true);
+        S.osm = json; S.osmArea = {lat:area.lat, lon:area.lon, lat2:area.lat2, lon2:area.lon2, R:area.R}; resetGraph(); S.envP = null;
+        startEnvTiles(json, area, need);
+        return json;
+      }catch(err){ dlog('区画データの取得に失敗（Overpassに切り替えます）', 0, (err && err.message) || String(err)); }
+    }
     const now = Date.now();
-    for(const e of await cacheAll()){
+    const tc = performance.now();
+    const cached = await cacheAll();
+    dlog('保存データ検索', performance.now()-tc, cached.length+'件の保存あり'+(quiet ? '（先読み）' : ''));
+    for(const e of cached){
       if(e.v === DATA_VER && now - e.t < 30*864e5 && covers(e, area)){
         rec.say('保存してある道路データを読み込んでいます…');
+        const tp = performance.now();
         const j = JSON.parse(e.text);
-        S.osm = j; S.osmArea = {lat:e.lat, lon:e.lon, lat2:e.lat2, lon2:e.lon2, R:e.R}; resetGraph(); return j;
+        dlog('保存データ読込（JSON解析）', performance.now()-tp, (e.text.length/1048576).toFixed(1)+'MB・要素'+j.elements.length+'個'+(quiet ? '（先読み）' : ''));
+        S.osm = j; S.osmArea = {lat:e.lat, lon:e.lon, lat2:e.lat2, lon2:e.lon2, R:e.R}; resetGraph(); S.envP = null;
+        if(e.envDone === false) startEnv(j, S.osmArea);                  // 前回は道路だけで終わっていた。公園などの続きを取る
+        return j;
       }
     }
-    const {json, text} = await fetchOsm(area, rec);
-    S.osm = json; S.osmArea = {lat:area.lat, lon:area.lon, lat2:area.lat2, lon2:area.lon2, R:area.R}; resetGraph();
-    cachePut({id:[area.lat.toFixed(5), area.lon.toFixed(5), area.lat2.toFixed(5), area.lon2.toFixed(5), area.R].join(','), v:DATA_VER,
-      lat:area.lat, lon:area.lon, lat2:area.lat2, lon2:area.lon2, R:area.R, t:Date.now(), text});
+    const tf = performance.now();
+    const {json, text} = await fetchOsm(area, rec, 'roads');
+    dlog('道路データ取得（サーバー）合計', performance.now()-tf, (text.length/1048576).toFixed(1)+'MB・要素'+json.elements.length+'個・半径'+area.R+'m'+(quiet ? '（先読み）' : ''), true);
+    S.osm = json; S.osmArea = {lat:area.lat, lon:area.lon, lat2:area.lat2, lon2:area.lon2, R:area.R}; resetGraph(); S.envP = null;
+    cachePut({id:cacheId(area), v:DATA_VER, lat:area.lat, lon:area.lon, lat2:area.lat2, lon2:area.lon2, R:area.R, t:Date.now(), text, envDone:false});
+    startEnv(json, S.osmArea);                                            // 道路が届いたら、すぐ探せる。公園などは裏で取る
     return json;
   })();
   S.inflight = rec;
@@ -1418,7 +1657,7 @@ function prefetch(){
     area = {lat:S.home.lat, lon:S.home.lon, lat2:S.home.lat, lon2:S.home.lon, R};
   }
   ensureOsm(area, true).then(async () => {
-    if(!S.G && S.home && !busy){ await tick(); if(!S.G) S.G = buildGraph(S.osm, S.home); }
+    if(!S.G && S.home && !busy){ await tick(); if(!S.G) S.G = buildGraphTimed('（先読み）'); }
   }).catch(() => {});
 }
 
@@ -1431,18 +1670,30 @@ async function search(alt){
   const t0 = performance.now();
   try{
     const L = S.minutes*S.speed*1000/60;
+    dnote('一周の検索を開始：'+S.minutes+'分・'+S.speed+'km/h'+(alt ? '（別のコース）' : '')+'・半径'+bucketR(L)+'m');
     setStatus('道路データを確認しています…');
+    const tData = performance.now();
+    const hadData = !!(S.osm && covers(S.osmArea, {lat:S.home.lat, lon:S.home.lon, lat2:S.home.lat, lon2:S.home.lon, R:bucketR(L)}));
     await ensureOsm({lat:S.home.lat, lon:S.home.lon, lat2:S.home.lat, lon2:S.home.lon, R:bucketR(L)}, false);
+    await waitEnvIfNeeded();
+    const dData = performance.now()-tData;
+    dlog('① 道路データの用意（手持ち・保存・サーバーのどれか）', dData, hadData ? 'すでに読み込み済み（先読みが間に合った）' : '検索ボタンの後に待った時間', true);
+    const tGraph = performance.now();
     if(!S.G){
       setStatus('道路データを整理しています…'); await tick();
-      S.G = buildGraph(S.osm, S.home);
+      S.G = buildGraphTimed();
     }
+    const dGraph = performance.now()-tGraph;
     const G = S.G;
     if(G.homeNode < 0 || G.compNodes.length < 50 || G.homeDist > 600) throw new Error('NOROAD');
     if(!alt){ S.hist = []; S.altN = 0; } else S.altN++;
     const avoid = new Set(); if(alt) for(const h of S.hist) for(const e of h) avoid.add(e);
     setStatus(alt ? '前のコースと違う道を探しています…' : 'コース候補を比べています…');
+    const tPlan = performance.now();
     const found = await planLoops(G, {...prefOpts(), L, crossPen:S.safeCross ? 1200 : 40, avoid:alt ? avoid : null, prev:alt ? S.hist : null}, (i,n)=>setProgress(i/n));
+    const dPlan = performance.now()-tPlan;
+    dlog('③ ルート計算（24通りの候補を比べる）', dPlan, '採用候補 '+found.length+'件', true);
+    dlog('★ 合計（検索ボタン→結果）', performance.now()-t0, '① データ '+(dData/1000).toFixed(1)+'秒 ／ ② グラフ '+(dGraph/1000).toFixed(1)+'秒 ／ ③ 計算 '+(dPlan/1000).toFixed(1)+'秒', true);
     if(!found.length){
       if(alt) S.altN--;
       if(!alt){ S.routes = []; $('results').hidden = true; routeLayer.clearLayers(); facLayer.clearLayers(); }
@@ -1451,7 +1702,7 @@ async function search(alt){
       S.routes = found.map(r => toView(G, r, S.home));
       for(const r of S.routes) S.hist.push(r.edgeSet);
       if(S.hist.length > 12) S.hist = S.hist.slice(-12);
-      S.sel = 0; renderResults();
+      S.sel = 0; renderResultsTimed();
       setStatus((alt ? '別のコース（'+S.altN+'回目）。' : '')+'探索にかかった時間：'+((performance.now()-t0)/1000).toFixed(1)+' 秒。');
     }
   }catch(e){
@@ -1508,7 +1759,8 @@ $('destMode').addEventListener('click', e => {
 async function prepareGraph(to, name){
   setStatus('道路データを確認しています…');
   await ensureOsm({lat:S.home.lat, lon:S.home.lon, lat2:to.lat, lon2:to.lon, R:CORRIDOR_W, name}, false);
-  if(!S.G){ setStatus('道路データを整理しています…'); await tick(); S.G = buildGraph(S.osm, S.home); }
+  await waitEnvIfNeeded();
+  if(!S.G){ setStatus('道路データを整理しています…'); await tick(); S.G = buildGraphTimed(); }
   const G = S.G;
   if(G.homeNode < 0 || G.compNodes.length < 50 || G.homeDist > 600) throw new Error('NOROAD');
   return G;
@@ -1526,7 +1778,10 @@ async function searchDest(alt){
   setBusy(true); setProgress(null); setStatus('');
   const t0 = performance.now();
   try{
+    dnote('目的地への検索を開始：直線約'+(d/1000).toFixed(1)+'km・'+(S.destMode === 'round' ? '往復' : '片道')+(alt ? '（別のコース）' : ''));
+    const tPrep = performance.now();
     const G = await prepareGraph(S.dest, '出発地から目的地まで');
+    dlog('① データ用意＋② グラフ構築（目的地）', performance.now()-tPrep, '', true);
     const [x,y] = localXY(G, S.dest), dn = nearestNode(G, x, y);
     if(dn.node < 0 || dn.d > 300) throw new Error('NODEST');
     if(dn.node === G.homeNode) throw new Error('NEAR');
@@ -1534,13 +1789,16 @@ async function searchDest(alt){
     const avoid = new Set(); if(alt) for(const h of S.hist) for(const e of h) avoid.add(e);
     setStatus(alt ? '前のコースと違う道を探しています…' : '目的地までの道を探しています…'); await tick();
     const round = S.destMode === 'round';
+    const tTrip = performance.now();
     const found = planTrip(G, {...tripOpts(), src:G.homeNode, dst:dn.node, round, avoid:alt ? avoid : null, count:3});
+    dlog('③ ルート計算（目的地）', performance.now()-tTrip, '採用候補 '+found.length+'件', true);
+    dlog('★ 合計（検索ボタン→結果）', performance.now()-t0, '', true);
     if(!found.length){ if(alt) S.altN--; setStatus('目的地までの道が見つかりませんでした。', true); }
     else{
       S.routes = found.map(r => { const v = toView(G, r, S.home); v.kind = round ? 'trip' : 'oneway'; v.dest = {lat:S.dest.lat, lon:S.dest.lon, label:S.dest.label}; return v; });
       for(const r of S.routes) S.hist.push(r.edgeSet);
       if(S.hist.length > 12) S.hist = S.hist.slice(-12);
-      S.sel = 0; renderResults();
+      S.sel = 0; renderResultsTimed();
       setStatus((alt ? '別のコース（'+S.altN+'回目）。' : '')+(round ? '往復' : '片道')+'のコースです。探索にかかった時間：'+((performance.now()-t0)/1000).toFixed(1)+' 秒。');
     }
   }catch(e){
@@ -1571,7 +1829,7 @@ async function backHome(){
     const found = planTrip(G, {...tripOpts(), src:sn.node, dst:G.homeNode, round:false, count:1});
     if(!found.length) throw new Error('NOPATH');
     const v = toView(G, found[0], S.home); v.kind = 'home';
-    S.routes = [v]; S.sel = 0; renderResults();
+    S.routes = [v]; S.sel = 0; renderResultsTimed();
     setStatus('現在地から出発地に戻る道です。');
     if(F.watch === null) startFollow();
   }catch(e){
@@ -1597,6 +1855,11 @@ function crossText(r){
   return r.bad ? '要注意の横断 '+r.bad+'か所' : '信号・横断歩道 '+r.ok+'か所';
 }
 
+function renderResultsTimed(){
+  const t = performance.now();
+  renderResults();
+  dlog('④ 結果の表示（地図への描画）', performance.now()-t, '', true);
+}
 function renderResults(){
   $('results').hidden = false;
   const box = $('cands'); box.textContent = '';
@@ -1780,7 +2043,7 @@ function renderFavs(){
     const open = document.createElement('button'); open.type = 'button'; open.className = 'btn small'; open.textContent = '呼び出す';
     open.addEventListener('click', () => {
       const r = restoreRoute(f);
-      S.routes = [r]; S.sel = 0; renderResults(); setStatus('');
+      S.routes = [r]; S.sel = 0; renderResultsTimed(); setStatus('');
       $('results').scrollIntoView({behavior:'smooth', block:'start'});
     });
     const del = document.createElement('button'); del.type = 'button'; del.className = 'btn small danger'; del.textContent = '削除';
@@ -1947,8 +2210,18 @@ function updateNav(lat, lon){
     : '残り '+fmtKm(remain)+'（約 '+hm(remain/(S.speed*1000/60))+'）';
 }
 
+/* 診断欄のボタン */
+$('diagCopy').addEventListener('click', async () => {
+  const text = diagText();
+  try{ await navigator.clipboard.writeText(text); toast('計測結果をコピーしました'); }
+  catch(e){ const pre = $('diagPre'), r = document.createRange(); r.selectNodeContents(pre); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); toast('選択しました。コピーしてください'); }
+});
+$('diagClear').addEventListener('click', () => { DIAG.log = []; renderDiag(); });
+
 /* 起動 */
 load();
+tileInit();                                  // 区画データの一覧を読み始める（先読みや検索が始まるまでに間に合う）
+dnote('ページを開きました。保存済みの出発地：'+(localStorage.getItem(STORE_KEY) ? 'あり' : 'なし'));
 $('time').value = S.minutes;
 for(const x of $('speed').children) x.setAttribute('aria-pressed', +x.dataset.v === S.speed);
 $('noSteps').checked = S.avoidSteps;
