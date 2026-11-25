@@ -1365,7 +1365,7 @@ async function fetchOsm(area, rec, kind, ext){
     try{
       const r = await fetch(url, {method:'POST', body:'data='+encodeURIComponent(overpassQuery(area, timeoutSec, kind)),
         headers:{'Content-Type':'application/x-www-form-urlencoded'}, signal:ctl.signal});
-      if(r.status === 429 || r.status === 503 || r.status === 504) throw Object.assign(new Error('HTTP '+r.status), {kind:'busy'});
+      if(r.status === 429 || r.status === 502 || r.status === 503 || r.status === 504) throw Object.assign(new Error('HTTP '+r.status), {kind:'busy'});
       if(!r.ok) throw Object.assign(new Error('HTTP '+r.status), {kind:'other', fatal:true});   // 400 などはクエリの問題なので試し直しても同じ
       const tHead = Date.now()-t0;                                                       // 診断：応答が返り始めるまで
       const text = await r.text();
@@ -1594,18 +1594,20 @@ async function ensureOsm(area, quiet){
   if(S.osm && covers(S.osmArea, area)) return S.osm;
   if(S.inflight){
     if(covers(S.inflight, area)){ if(!quiet) S.inflight.verbose = true; return S.inflight.p; }   // 先読み中のものを待つ。経過も見せる
-    if(!quiet) setStatus('別の範囲の道路データを取得中です。終わってから続けます…');
+    if(!S.inflight.verbose && S.inflight.ctl) S.inflight.ctl.abort();                              // 先読みだけで誰も待っていない古い取得は、いらないので止める
+    else if(!quiet) setStatus('別の範囲の道路データを取得中です。終わってから続けます…');
     await S.inflight.p.catch(() => {});                                                           // 同時に2つ送らず、順番に
     return ensureOsm(area, quiet);
   }
   if(S.envJob){ S.envJob.ctl.abort(); S.envJob = null; }                 // 後追いの取得は、別の範囲の道路取得を優先してやめる
   const band = area.lat2 !== area.lat || area.lon2 !== area.lon;        // 出発地と行き先を結ぶ帯状の範囲
-  const rec = {lat:area.lat, lon:area.lon, lat2:area.lat2, lon2:area.lon2, R:area.R, verbose:!quiet, p:null,
+  const rec = {lat:area.lat, lon:area.lon, lat2:area.lat2, lon2:area.lon2, R:area.R, verbose:!quiet, p:null, ctl:new AbortController(),
     where: band ? (area.name || '出発地から行き先まで') : '周辺'};
   rec.say = msg => { if(rec.verbose) setStatus(msg); };
   rec.p = (async () => {
     await tileInit();
     const need = tileNeed(area);                                           // 自前の区画データでまかなえる範囲か
+    if(!need && TILE.man) dlog('区画データの対象外（Overpassを使います）', 0, '緯度'+area.lat.toFixed(3)+' 経度'+area.lon.toFixed(3)+(area.lat2 !== area.lat || area.lon2 !== area.lon ? ' → '+area.lat2.toFixed(3)+','+area.lon2.toFixed(3) : '')+'・半径'+area.R+'m・対象範囲 '+TILE.man.bbox.join(','));
     if(need){
       try{
         const tt = performance.now();
@@ -1633,7 +1635,7 @@ async function ensureOsm(area, quiet){
       }
     }
     const tf = performance.now();
-    const {json, text} = await fetchOsm(area, rec, 'roads');
+    const {json, text} = await fetchOsm(area, rec, 'roads', rec.ctl);
     dlog('道路データ取得（サーバー）合計', performance.now()-tf, (text.length/1048576).toFixed(1)+'MB・要素'+json.elements.length+'個・半径'+area.R+'m'+(quiet ? '（先読み）' : ''), true);
     S.osm = json; S.osmArea = {lat:area.lat, lon:area.lon, lat2:area.lat2, lon2:area.lon2, R:area.R}; resetGraph(); S.envP = null;
     cachePut({id:cacheId(area), v:DATA_VER, lat:area.lat, lon:area.lon, lat2:area.lat2, lon2:area.lon2, R:area.R, t:Date.now(), text, envDone:false});
