@@ -271,8 +271,8 @@ input.txt{width:100%;min-width:0;margin-top:10px;border:1px solid var(--line);ba
       <div class="bar" id="bar" hidden><i id="barFill"></i></div>
     </div>
 
-    <!-- 診断用：どこに何秒かかったか。原因の特定が終わったら、この枠ごと削除できます -->
-    <details class="fold" id="diagBox"><summary>計測結果（診断用）</summary><div id="diagBody">
+    <!-- 診断用：ふだんは隠す。アドレスに ?diag を付けて開いたときだけ表示 -->
+    <details class="fold" id="diagBox" hidden><summary>計測結果（診断用）</summary><div id="diagBody">
       <p class="note" style="margin-top:0">「コースを探す」を押したあとの、各段階の所要時間です。①が長ければ道路データの取得、②③が長ければ端末側の計算です。</p>
       <div class="row" style="margin:8px 0"><button class="btn small" id="diagCopy" type="button">結果をコピー</button><button class="btn small danger" id="diagClear" type="button">消す</button></div>
       <pre id="diagPre" style="white-space:pre-wrap;word-break:break-all;font-size:11px;line-height:1.5;margin:0;max-height:320px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px"></pre>
@@ -2211,6 +2211,9 @@ function updateNav(lat, lon){
     ? 'コースから約 '+Math.round(s.d)+' m 離れています'
     : '残り '+fmtKm(remain)+'（約 '+hm(remain/(S.speed*1000/60))+'）';
 }
+
+/* 診断欄は ?diag 付きで開いたときだけ表示（記録はいつも取る） */
+if(new URLSearchParams(location.search).has('diag')) $('diagBox').hidden = false;
 
 /* 診断欄のボタン */
 $('diagCopy').addEventListener('click', async () => {
