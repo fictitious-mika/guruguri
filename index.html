@@ -1428,40 +1428,46 @@ function covers(c, need){
 
 /*TILES-START*/
 /* ---------- 区画データ（自前の地図データ。あれば Overpass より先に使う） ---------- */
-// データは guruguri-data リポジトリが作る（毎月更新）。一覧が取れない・範囲外・取得に失敗したときは、今までどおり Overpass を使う
-const TILE = {base:'https://fictitious-mika.github.io/guruguri-data/', man:null, manP:null, cache:new Map()};   // base を空にすると、区画データを使わない
+// データは地域ごとのリポジトリ（guruguri-data、guruguri-data-kansai）が作る（毎月更新）。一覧が取れない・範囲外・取得に失敗したときは、今までどおり Overpass を使う
+// 地域の範囲表（西, 南, 東, 北）。地域を足すときは、ここに1行足す。regions を空にすると、区画データを使わない
+const TILE = {cache:new Map(), regions:[
+  {name:'関東', base:'https://fictitious-mika.github.io/guruguri-data/',        bbox:[138.35, 34.85, 141.0, 37.2]},
+  {name:'関西', base:'https://fictitious-mika.github.io/guruguri-data-kansai/', bbox:[134.2, 33.4, 136.5, 35.8]}
+]};
+// その地点を含む地域（なければ undefined）
+const tileRegion = (lat, lon) => TILE.regions.find(g => lon >= g.bbox[0] && lat >= g.bbox[1] && lon <= g.bbox[2] && lat <= g.bbox[3]);
 const POI_TAGS = [{amenity:'toilets'}, {amenity:'vending_machine'}, {shop:'convenience'}, {amenity:'bench'}, {amenity:'cafe'}, {amenity:'restaurant'}, {shop:'supermarket'}, {shop:'chemist'}];   // 変換スクリプトの POI_TYPES と同じ並び
 const ENV_TAGS = {G:{leisure:'park'}, W:{natural:'wood'}, F:{landuse:'farmland'}, A:{natural:'water'}, R:{waterway:'river'}, C:{natural:'coastline'}, T:{natural:'tree_row'}};
 const TREE_TAGS = {natural:'tree'};
 const tNode = (la, lo) => (la - 20000000)*40000000 + (lo - 122000000);       // 座標から点の番号を作る（同じ座標＝同じ点）。道路は 1〜、公園など・木・施設は別の番号帯にして、重ならないようにする
 
-// 起動時に、どの区画があるかの一覧を読む。取れなければ null（Overpass だけで動く）
-function tileInit(){
-  if(TILE.manP) return TILE.manP;
-  TILE.manP = (async () => {
-    if(!TILE.base) return null;
+// 必要になった地域の「どの区画があるかの一覧」を読む。取れなければ null（Overpass で動く）
+function tileInit(g){
+  if(!g) return Promise.resolve(null);
+  if(g.manP) return g.manP;
+  g.manP = (async () => {
     const t0 = performance.now();
     try{
-      const r = await fetch(TILE.base+'index.json', {cache:'no-cache'});
+      const r = await fetch(g.base+'index.json', {cache:'no-cache'});
       if(!r.ok) throw new Error('HTTP '+r.status);
       const m = await r.json();
       if(m.v !== 1 || !Array.isArray(m.bbox)) throw new Error('形式が違います');
       m.rs = new Set(m.roads); m.es = new Set(m.env); m.cs = new Set(m.coarse);
-      m.g6 = Math.round(m.g*1e6); m.c6 = Math.round(m.c*1e6);
-      TILE.man = m;
-      dlog('区画データの一覧', performance.now()-t0, '道路 '+m.roads.length+'区画・作成日 '+m.built, true);
+      m.g6 = Math.round(m.g*1e6); m.c6 = Math.round(m.c*1e6); m.base = g.base;
+      g.man = m;
+      dlog('区画データの一覧（'+g.name+'）', performance.now()-t0, '道路 '+m.roads.length+'区画・作成日 '+m.built, true);
     }catch(e){
-      TILE.man = null;
+      g.man = null; g.manP = null;                                       // 次の検索でもう一度読みに行く
       dlog('区画データの一覧 取得できず（Overpassで動きます）', performance.now()-t0, (e && e.message) || String(e));
     }
-    return TILE.man;
+    return g.man || null;
   })();
-  return TILE.manP;
+  return g.manP;
 }
 
 // 範囲 area（円または帯）に必要な区画の一覧。対象範囲の外なら null
-function tileNeed(area){
-  const m = TILE.man; if(!m) return null;
+function tileNeed(area, m){
+  if(!m) return null;
   const ky = 110574, kx = 111320*Math.cos(area.lat*Math.PI/180);
   const R = area.R + 700;                                                   // 範囲の端で、隣の区画から始まる線分を取りこぼさないための余裕
   const south = Math.min(area.lat, area.lat2) - R/ky, north = Math.max(area.lat, area.lat2) + R/ky;
@@ -1469,7 +1475,7 @@ function tileNeed(area){
   const [w, s, e, n] = m.bbox;
   if(south < s || north > n || west < w || east > e) return null;
   const bx = (area.lon2-area.lon)*kx, by = (area.lat2-area.lat)*ky;
-  const need = {roads:[], env:[], coarse:[]};
+  const need = {base:m.base, roads:[], env:[], coarse:[]};
   const scan = (size6, set, out) => {
     const y0 = Math.floor(Math.round(south*1e6)/size6), y1 = Math.floor(Math.round(north*1e6)/size6);
     const x0 = Math.floor(Math.round(west*1e6)/size6), x1 = Math.floor(Math.round(east*1e6)/size6);
@@ -1486,11 +1492,11 @@ function tileNeed(area){
 }
 
 // 区画ファイルを1つ取る（取れた分はしばらく覚えておく）。kind: r 道路 / e 公園など / c 大きな公園など
-function tileGet(kind, key){
-  const id = kind+'/'+key;
+function tileGet(base, kind, key){
+  const id = base+kind+'/'+key;
   let p = TILE.cache.get(id);
   if(p) return p;
-  p = fetch(TILE.base+id+'.json').then(r => { if(!r.ok) throw new Error('HTTP '+r.status+' '+id); return r.json(); });
+  p = fetch(id+'.json').then(r => { if(!r.ok) throw new Error('HTTP '+r.status+' '+id); return r.json(); });
   p.catch(() => TILE.cache.delete(id));
   TILE.cache.set(id, p);
   if(TILE.cache.size > 150) TILE.cache.delete(TILE.cache.keys().next().value);
@@ -1528,7 +1534,7 @@ function tileEnvToElements(fineTiles, coarseTiles){
   return out;
 }
 async function tileLoadRoads(need){
-  return {elements: tileRoadsToElements(await Promise.all(need.roads.map(k => tileGet('r', k))))};
+  return {elements: tileRoadsToElements(await Promise.all(need.roads.map(k => tileGet(need.base, 'r', k))))};
 }
 // 道路のあと、公園・水辺・木・施設を足す。取れなければ Overpass で取り直す
 function startEnvTiles(base, area, need){
@@ -1536,7 +1542,7 @@ function startEnvTiles(base, area, need){
   S.envJob = null;
   S.envP = (async () => {
     try{
-      const [fine, coarse] = await Promise.all([Promise.all(need.env.map(k => tileGet('e', k))), Promise.all(need.coarse.map(k => tileGet('c', k)))]);
+      const [fine, coarse] = await Promise.all([Promise.all(need.env.map(k => tileGet(need.base, 'e', k))), Promise.all(need.coarse.map(k => tileGet(need.base, 'c', k)))]);
       if(S.osm !== base) return;                                            // 取っている間に別の範囲へ切り替わった
       const els = tileEnvToElements(fine, coarse);
       base.elements = base.elements.concat(els);
@@ -1605,9 +1611,10 @@ async function ensureOsm(area, quiet){
     where: band ? (area.name || '出発地から行き先まで') : '周辺'};
   rec.say = msg => { if(rec.verbose) setStatus(msg); };
   rec.p = (async () => {
-    await tileInit();
-    const need = tileNeed(area);                                           // 自前の区画データでまかなえる範囲か
-    if(!need && TILE.man) dlog('区画データの対象外（Overpassを使います）', 0, '緯度'+area.lat.toFixed(3)+' 経度'+area.lon.toFixed(3)+(area.lat2 !== area.lat || area.lon2 !== area.lon ? ' → '+area.lat2.toFixed(3)+','+area.lon2.toFixed(3) : '')+'・半径'+area.R+'m・対象範囲 '+TILE.man.bbox.join(','));
+    const region = tileRegion(area.lat, area.lon);
+    const man = await tileInit(region);
+    const need = tileNeed(area, man);                                      // 自前の区画データでまかなえる範囲か
+    if(!need && (man || !region)) dlog('区画データの対象外（Overpassを使います）', 0, '緯度'+area.lat.toFixed(3)+' 経度'+area.lon.toFixed(3)+(area.lat2 !== area.lat || area.lon2 !== area.lon ? ' → '+area.lat2.toFixed(3)+','+area.lon2.toFixed(3) : '')+'・半径'+area.R+'m・対象範囲 '+(man ? man.bbox.join(',') : 'なし'));
     if(need){
       try{
         const tt = performance.now();
@@ -2225,7 +2232,7 @@ $('diagClear').addEventListener('click', () => { DIAG.log = []; renderDiag(); })
 
 /* 起動 */
 load();
-tileInit();                                  // 区画データの一覧を読み始める（先読みや検索が始まるまでに間に合う）
+if(S.home) tileInit(tileRegion(S.home.lat, S.home.lon));   // 保存した出発地の地域の一覧を、先に読み始める
 dnote('ページを開きました。保存済みの出発地：'+(localStorage.getItem(STORE_KEY) ? 'あり' : 'なし'));
 $('time').value = S.minutes;
 for(const x of $('speed').children) x.setAttribute('aria-pressed', +x.dataset.v === S.speed);
