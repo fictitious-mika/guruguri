@@ -1428,14 +1428,15 @@ function covers(c, need){
 
 /*TILES-START*/
 /* ---------- 区画データ（自前の地図データ。あれば Overpass より先に使う） ---------- */
-// データは地域ごとのリポジトリ（guruguri-data、guruguri-data-kansai）が作る（毎月更新）。一覧が取れない・範囲外・取得に失敗したときは、今までどおり Overpass を使う
+// データは地域ごとのリポジトリ（guruguri-data、guruguri-data-kansai、guruguri-data-tokai）が作る（毎月更新）。一覧が取れない・範囲外・取得に失敗したときは、今までどおり Overpass を使う
 // 地域の範囲表（西, 南, 東, 北）。地域を足すときは、ここに1行足す。regions を空にすると、区画データを使わない
 const TILE = {cache:new Map(), regions:[
   {name:'関東', base:'https://fictitious-mika.github.io/guruguri-data/',        bbox:[138.35, 34.85, 141.0, 37.2]},
-  {name:'関西', base:'https://fictitious-mika.github.io/guruguri-data-kansai/', bbox:[134.2, 33.4, 136.5, 35.8]}
+  {name:'関西', base:'https://fictitious-mika.github.io/guruguri-data-kansai/', bbox:[134.2, 33.4, 136.5, 35.8]},
+  {name:'東海', base:'https://fictitious-mika.github.io/guruguri-data-tokai/',  bbox:[135.85, 33.7, 139.2, 36.5]}
 ]};
-// その地点を含む地域（なければ undefined）
-const tileRegion = (lat, lon) => TILE.regions.find(g => lon >= g.bbox[0] && lat >= g.bbox[1] && lon <= g.bbox[2] && lat <= g.bbox[3]);
+// その地点を含む地域の一覧（地域の境目は重なるので、複数のこともある）
+const tileRegions = (lat, lon) => TILE.regions.filter(g => lon >= g.bbox[0] && lat >= g.bbox[1] && lon <= g.bbox[2] && lat <= g.bbox[3]);
 const POI_TAGS = [{amenity:'toilets'}, {amenity:'vending_machine'}, {shop:'convenience'}, {amenity:'bench'}, {amenity:'cafe'}, {amenity:'restaurant'}, {shop:'supermarket'}, {shop:'chemist'}];   // 変換スクリプトの POI_TYPES と同じ並び
 const ENV_TAGS = {G:{leisure:'park'}, W:{natural:'wood'}, F:{landuse:'farmland'}, A:{natural:'water'}, R:{waterway:'river'}, C:{natural:'coastline'}, T:{natural:'tree_row'}};
 const TREE_TAGS = {natural:'tree'};
@@ -1559,6 +1560,18 @@ function startEnvTiles(base, area, need){
     }
   })();
 }
+// 重なっている地域を順に調べて、範囲全体をまかなえる区画の一覧を返す
+async function tileFind(area){
+  const list = tileRegions(area.lat, area.lon);
+  let man = null;
+  for(const g of list){
+    const m = await tileInit(g); if(!m) continue;
+    man = m;
+    const need = tileNeed(area, m);
+    if(need) return {need, man, list};
+  }
+  return {need:null, man, list};
+}
 /*TILES-END*/
 
 const cacheId = a => [a.lat.toFixed(5), a.lon.toFixed(5), a.lat2.toFixed(5), a.lon2.toFixed(5), a.R].join(',');
@@ -1611,10 +1624,8 @@ async function ensureOsm(area, quiet){
     where: band ? (area.name || '出発地から行き先まで') : '周辺'};
   rec.say = msg => { if(rec.verbose) setStatus(msg); };
   rec.p = (async () => {
-    const region = tileRegion(area.lat, area.lon);
-    const man = await tileInit(region);
-    const need = tileNeed(area, man);                                      // 自前の区画データでまかなえる範囲か
-    if(!need && (man || !region)) dlog('区画データの対象外（Overpassを使います）', 0, '緯度'+area.lat.toFixed(3)+' 経度'+area.lon.toFixed(3)+(area.lat2 !== area.lat || area.lon2 !== area.lon ? ' → '+area.lat2.toFixed(3)+','+area.lon2.toFixed(3) : '')+'・半径'+area.R+'m・対象範囲 '+(man ? man.bbox.join(',') : 'なし'));
+    const {need, man, list} = await tileFind(area);                        // 自前の区画データでまかなえる範囲か
+    if(!need && (man || !list.length)) dlog('区画データの対象外（Overpassを使います）', 0, '緯度'+area.lat.toFixed(3)+' 経度'+area.lon.toFixed(3)+(area.lat2 !== area.lat || area.lon2 !== area.lon ? ' → '+area.lat2.toFixed(3)+','+area.lon2.toFixed(3) : '')+'・半径'+area.R+'m・対象範囲 '+(man ? man.bbox.join(',') : 'なし'));
     if(need){
       try{
         const tt = performance.now();
@@ -2232,7 +2243,7 @@ $('diagClear').addEventListener('click', () => { DIAG.log = []; renderDiag(); })
 
 /* 起動 */
 load();
-if(S.home) tileInit(tileRegion(S.home.lat, S.home.lon));   // 保存した出発地の地域の一覧を、先に読み始める
+if(S.home) tileInit(tileRegions(S.home.lat, S.home.lon)[0]);   // 保存した出発地の地域の一覧を、先に読み始める
 dnote('ページを開きました。保存済みの出発地：'+(localStorage.getItem(STORE_KEY) ? 'あり' : 'なし'));
 $('time').value = S.minutes;
 for(const x of $('speed').children) x.setAttribute('aria-pressed', +x.dataset.v === S.speed);
