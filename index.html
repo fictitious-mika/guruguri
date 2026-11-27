@@ -170,6 +170,43 @@ input.txt{width:100%;min-width:0;margin-top:10px;border:1px solid var(--line);ba
 .tabs .btn[aria-selected="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 .tabs .btn[aria-selected="true"] small{color:inherit;opacity:.85}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* ---------- すっきりした見た目 ---------- */
+:root{--font:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+@media (prefers-color-scheme: light){:root{--bg:#F3F5F4;--panel:#FFFFFF;--ink:#14201C;--muted:#67756F;--line:#DDE3E0;--accent:#0F7A62;--accent-ink:#fff;--soft:#EDF3F0}}
+.panel{background:var(--bg);border-top:0;border-radius:24px 24px 0 0;margin-top:-22px;position:relative;z-index:1001;gap:12px;box-shadow:0 -6px 24px rgba(0,0,0,.10);padding-top:20px}
+.mapwrap .maptool{bottom:38px}.mapwrap .maptool.second{bottom:88px}
+@media (min-width:860px){.panel{margin:0;border-radius:0}}
+.panel>section{background:var(--panel);border-radius:18px;padding:16px;box-shadow:0 1px 3px rgba(20,40,35,.07)}
+.panel>.brand{padding:0 4px}
+h1{font-size:24px;font-weight:800;letter-spacing:-.01em}
+h2{font-size:13px;letter-spacing:.02em}
+.btn{border-radius:999px;border-color:transparent;background:var(--soft);font-weight:600}
+.btn:hover{background:var(--soft);filter:brightness(.97)}
+.seg{gap:4px;background:var(--soft);border-radius:16px;padding:4px}
+.seg .btn{border-radius:12px;background:transparent}
+.seg .btn[aria-pressed="true"]{background:var(--panel);border-color:transparent;color:var(--accent);box-shadow:0 1px 4px rgba(0,0,0,.14)}
+.tabs .btn[aria-selected="true"]{border-color:transparent;box-shadow:0 2px 8px rgba(0,0,0,.16)}
+.btn.primary{border-radius:999px;min-height:56px;background:var(--accent);box-shadow:0 8px 20px color-mix(in srgb,var(--accent) 35%,transparent);position:sticky;bottom:0;z-index:5;flex:none}
+.mapwrap .btn{background:var(--panel)}
+.time-num{font-size:56px;font-weight:800;letter-spacing:-.03em}
+.check{min-height:36px;justify-content:space-between;flex-direction:row-reverse}
+.check input{appearance:none;width:44px;height:26px;border-radius:999px;background:var(--line);position:relative;flex:none;cursor:pointer;transition:background .2s}
+.check input::after{content:"";position:absolute;width:22px;height:22px;border-radius:50%;background:#fff;top:2px;left:2px;transition:left .2s;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.check input:checked{background:var(--accent)}
+.check input:checked::after{left:20px}
+.hint{margin-left:0}
+.addr input,input.txt,.hits button{border-radius:12px}
+.fold,.cand{border-radius:16px;border-color:var(--line)}
+.fold{flex:none;border-color:transparent}
+/* ---------- 応援キャラクター ---------- */
+#buddy{position:absolute;left:8px;bottom:70px;z-index:1000;display:flex;align-items:flex-end;gap:4px;max-width:calc(100% - 140px);
+  border:0;background:none;padding:0;cursor:pointer;text-align:left;animation:buddyIn .35s ease-out}
+#buddy svg{width:80px;height:84px;flex:none;filter:drop-shadow(0 2px 3px rgba(0,0,0,.25))}
+#buddy .say{background:#fff;color:#3a3330;border:2px solid #3a3330;border-radius:16px 16px 16px 4px;padding:6px 10px;font-size:13px;line-height:1.5;margin-bottom:36px;text-wrap:balance;word-break:auto-phrase}
+#buddy .say b{display:block;font-size:10px;opacity:.65}
+@keyframes buddyIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){#buddy{animation:none}}
 </style>
 </head>
 <body>
@@ -178,6 +215,7 @@ input.txt{width:100%;min-width:0;margin-top:10px;border:1px solid var(--line);ba
     <div id="map" aria-label="散歩ルートの地図"></div>
     <div id="toast" role="status" aria-live="polite"></div>
     <div id="navinfo" role="status" hidden></div>
+    <button id="buddy" type="button" aria-live="polite" title="タップで閉じる" hidden></button>
     <button class="btn maptool" id="btnFollow" type="button" aria-pressed="false">現在地を表示</button>
     <button class="btn maptool second" id="btnHome" type="button">出発地に戻る</button>
   </main>
@@ -2269,6 +2307,28 @@ setMode(hash0 === 'loop' || hash0 === 'dest' ? hash0 : S.mode);
 // 前回「現在地を使う」で決めた出発地は、いまの現在地とは限らないので表示を変えておく
 if(S.home){ setHome(S.home.lat, S.home.lon, S.home.label === '現在地' ? '前回の現在地' : S.home.label, true); }
 
+</script>
+<script>
+/* ---------- 応援キャラクター：開いたとき・コースができたとき・記録したときに、ひとこと ---------- */
+(() => {
+  const CHARS = [{"n": "もくも", "v": "40 40 220 224", "s": "<path d=\"M128 228v24h-16M172 228v24h16\" fill=\"none\" stroke=\"#3B342E\" stroke-width=\"5\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/><path d=\"M238 148 A30 30 0 0 1 224 190 A30 30 0 0 1 187 219 A30 30 0 0 1 137 225 A30 30 0 0 1 92 207 A30 30 0 0 1 66 170 A30 30 0 0 1 66 126 A30 30 0 0 1 92 89 A30 30 0 0 1 137 71 A30 30 0 0 1 187 77 A30 30 0 0 1 224 106 A30 30 0 0 1 238 148Z\" fill=\"#FFFDF7\" stroke=\"#3B342E\" stroke-width=\"5\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/><ellipse cx=\"150\" cy=\"156\" rx=\"52\" ry=\"46\" fill=\"#E8CBB0\" stroke=\"#3B342E\" stroke-width=\"5\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/><path d=\"M100 138q-30-4-34 18 22 14 38-2M200 138q30-4 34 18-22 14-38-2\" fill=\"#E8CBB0\" stroke=\"#3B342E\" stroke-width=\"5\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/><circle cx=\"130\" cy=\"150\" r=\"5.5\" fill=\"#3B342E\"/><circle cx=\"170\" cy=\"150\" r=\"5.5\" fill=\"#3B342E\"/><path d=\"M140 174q10 8 20 0\" fill=\"none\" stroke=\"#3B342E\" stroke-width=\"5\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>"}, {"n": "ぴんまる", "v": "45 5 210 275", "s": "<path d=\"M125 228l-14 30M175 228l18 28\" stroke=\"#14201C\" stroke-width=\"9\" stroke-linecap=\"round\"/><ellipse cx=\"104\" cy=\"265\" rx=\"22\" ry=\"12\" fill=\"#0F7A62\"/><ellipse cx=\"204\" cy=\"263\" rx=\"22\" ry=\"12\" fill=\"#0F7A62\"/><path d=\"M150 240C112 196 70 164 70 120a80 80 0 01160 0c0 44-42 76-80 120z\" fill=\"#0F7A62\"/><circle cx=\"150\" cy=\"120\" r=\"58\" fill=\"#FFFDF8\"/><path d=\"M150 42q-4-20 10-28\" stroke=\"#5FB36A\" stroke-width=\"8\" fill=\"none\" stroke-linecap=\"round\"/><path d=\"M160 16q26-18 44 0-20 22-44 0z\" fill=\"#5FB36A\"/><circle cx=\"128\" cy=\"112\" r=\"7\" fill=\"#14201C\"/><circle cx=\"172\" cy=\"112\" r=\"7\" fill=\"#14201C\"/><path d=\"M138 126q12 13 24 0\" fill=\"none\" stroke=\"#14201C\" stroke-width=\"5\" stroke-linecap=\"round\"/><ellipse cx=\"116\" cy=\"128\" rx=\"10\" ry=\"6\" fill=\"#F3A58F\"/><ellipse cx=\"184\" cy=\"128\" rx=\"10\" ry=\"6\" fill=\"#F3A58F\"/>"}, {"n": "てくどん", "v": "45 20 210 260", "s": "<path d=\"M125 228l-14 30M175 228l18 28\" stroke=\"#14201C\" stroke-width=\"9\" stroke-linecap=\"round\"/><ellipse cx=\"104\" cy=\"265\" rx=\"22\" ry=\"12\" fill=\"#0F7A62\"/><ellipse cx=\"204\" cy=\"263\" rx=\"22\" ry=\"12\" fill=\"#0F7A62\"/><path d=\"M80 130q0 105 70 108 70-3 70-108z\" fill=\"#E7B472\"/><path d=\"M68 132q4-68 82-70 78 2 82 70-82 22-164 0z\" fill=\"#8A5A36\"/><path d=\"M150 64q-2-22 14-30\" stroke=\"#8A5A36\" stroke-width=\"10\" fill=\"none\" stroke-linecap=\"round\"/><path d=\"M164 36q28-22 48-4-22 24-48 4z\" fill=\"#5FB36A\"/><circle cx=\"124\" cy=\"168\" r=\"7\" fill=\"#14201C\"/><circle cx=\"176\" cy=\"168\" r=\"7\" fill=\"#14201C\"/><path d=\"M138 182q12 13 24 0\" fill=\"none\" stroke=\"#14201C\" stroke-width=\"5\" stroke-linecap=\"round\"/><ellipse cx=\"112\" cy=\"184\" rx=\"10\" ry=\"6\" fill=\"#F3A58F\"/><ellipse cx=\"188\" cy=\"184\" rx=\"10\" ry=\"6\" fill=\"#F3A58F\"/>"}];
+  const WORDS = {"open": ["今日も歩くの？とってもすごいね！", "来てくれてうれしいな", "そのままの君で最高だよ", "今日もおつかれさま", "会えてうれしいよ", "開いただけで、もうえらい！", "ここまで来た君、すてき", "無理しなくていいからね", "今日の君もいい感じ", "生きてるだけで花丸だよ", "君のペースが一番だよ", "また会えたね、やったあ", "歩こうと思えたの、すごい！", "いつも頑張ってるの、知ってるよ", "ゆっくりしていってね", "君がいると、ぽかぽかする", "今日もちゃんと君らしいね", "その一歩、応援してるよ", "疲れてない？来てくれてありがとう", "考えただけでも前進だよ", "君ってほんとに偉いなあ", "どんな気分でも大丈夫", "自分を大事にしてて、いいね", "今日はどんな道にしようか", "君の「やってみる」が好き", "よく来たね、待ってたよ", "ちょっとだけでも大歓迎", "そのやる気、まぶしいよ", "お休みの日があってもいいんだよ", "君は君のままでいい", "いい顔してるね", "今日も一緒にいられてうれしい", "自分の時間を作れてすごい", "小さな一歩も大事な一歩", "えらい、えらい！", "君の味方だよ", "頑張りすぎてないかな？", "深呼吸して、のんびりいこう", "君が元気だと、うれしいな", "うまくいかない日も、君は素敵", "ここでは何も比べなくていいよ", "外に出たくなったんだね、いいね", "やさしい君に、いいことありますように", "今日を過ごしてるだけですごいよ", "ふらっと来るの、大歓迎", "君の好きなように歩こう", "昨日の君も今日の君もすてき", "肩の力、抜いていこうね", "どんな一歩も、ちゃんとすごい", "君に会えて、今日はいい日"], "found": ["いいコースができたよ", "えらいね！歩こうとしてる", "自分のペースで大丈夫", "気をつけて、いってらっしゃい", "準備できたね、すごい！", "どんな景色に会えるかな", "途中で帰っても大丈夫だよ", "わくわくするね", "君ならいい散歩になるよ", "コースを選ぶ君、かっこいい", "ゆっくり楽しんできてね", "疲れたら休んでいいからね", "いってらっしゃい、応援してる", "出かける気持ち、最高！", "お水も忘れずにね", "足元に気をつけてね", "すてきな発見がありますように", "全部歩けなくても花丸だよ", "遠回りも楽しいよね", "今日の道は君のもの", "その行動力、すごいなあ", "歩く前から、もうえらい", "信号はゆっくり待とうね", "空を見上げるのもおすすめ", "好きな音を探してみてね", "小さな花、見つかるかな", "気が向いた道を選んでいいよ", "立ち止まるのも散歩だよ", "君の一歩目、見てるよ", "無事に帰ってきてね", "いい風が吹くといいね", "新しい道、ちょっと冒険だね", "のんびりが一番だよ", "決められたね、えらい！", "靴をはいたら、もう半分すてき", "急がなくていいんだよ", "寄り道も大歓迎", "君らしく歩いてきてね", "一緒に行く気分で見守るね", "暗くなる前に帰ろうね", "車に気をつけて、楽しんで", "今日の君、いきいきしてる", "どれを選んでも正解だよ", "お気に入りの景色、できるかな", "迷ったら、ゆっくり確かめてね", "挑戦する君、すてき", "行ってみようって思えたの、いいね", "背伸びしてから出発しよう", "帰ったら、お話聞かせてね", "君の散歩、いい時間になりますように"], "log": ["えらいね！", "頑張ってるよ", "歩けた君はすごい", "今日の一歩、ちゃんと見てたよ", "おかえりなさい！", "最後まで歩いたね、すごい", "よく頑張りました！", "花丸をどうぞ", "君の足、よく働いたね", "無事に帰れてよかった", "記録が増えたね、すてき", "短くても長くても最高だよ", "ゆっくり休んでね", "自分をほめてあげてね", "その積み重ね、かっこいい", "今日の君は満点！", "続けようとする気持ち、いいね", "外の空気、味わえたかな", "やったね！", "君って本当にすごいなあ", "一歩一歩が宝物だよ", "お水を飲んで、ひと休み", "頑張った足をいたわってね", "できたね、うれしいな", "今日もひとつ思い出が増えたね", "君の努力、ちゃんと届いてる", "胸を張っていいよ", "すばらしい！拍手！", "また気が向いたら歩こうね", "毎日じゃなくても大丈夫", "歩いた分だけ景色に会えたね", "そのままの君で最高だよ", "おつかれさま、大好きだよ", "行って帰ってきた、それがすごい", "君の一日に花が咲いたね", "疲れたら甘えていいんだよ", "今日はいい夢が見られそう", "自分の時間、大事にできたね", "君の頑張りに、ぱちぱち！", "思いきって出かけて正解だったね", "どんなペースでも、君は立派", "記録した君、まめでえらい", "いい汗かいたかな？", "ちょっと誇らしいね", "君を見てると元気が出るよ", "きょうの君、きらきらしてる", "できることをやった、十分だよ", "ここまでよく来たね", "ありがとう、一緒にうれしい", "次に会う日も楽しみにしてるよ"]};
+  const box = document.getElementById('buddy'); let timer = 0; const bags = {};
+  const pick = a => a[Math.floor(Math.random()*a.length)];
+  function say(kind){
+    const c = pick(CHARS);
+    if(!bags[kind] || !bags[kind].length) bags[kind] = WORDS[kind].slice();
+    const w = bags[kind].splice(Math.floor(Math.random()*bags[kind].length), 1)[0];
+    box.innerHTML = '<svg viewBox="'+c.v+'" aria-hidden="true">'+c.s+'</svg><span class="say"><b>'+c.n+'</b>'+w+'</span>';
+    box.hidden = true; void box.offsetWidth; box.hidden = false;
+    clearTimeout(timer); timer = setTimeout(() => { box.hidden = true; }, 7000);
+  }
+  box.addEventListener('click', () => { box.hidden = true; });
+  setTimeout(() => say('open'), 800);
+  let seen = null;   // 候補を切り替えただけでは、しゃべらない
+  new MutationObserver(() => { if(S.routes !== seen){ seen = S.routes; say('found'); } }).observe(document.getElementById('cands'), {childList:true});
+  document.getElementById('btnLog').addEventListener('click', () => say('log'));
+})();
 </script>
 </body>
 </html>
