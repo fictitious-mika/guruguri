@@ -1428,12 +1428,19 @@ function covers(c, need){
 
 /*TILES-START*/
 /* ---------- 区画データ（自前の地図データ。あれば Overpass より先に使う） ---------- */
-// データは地域ごとのリポジトリ（guruguri-data、guruguri-data-kansai、guruguri-data-tokai）が作る（毎月更新）。一覧が取れない・範囲外・取得に失敗したときは、今までどおり Overpass を使う
+// データは地域ごとのリポジトリ（guruguri-data と guruguri-data-地域名）が作る（毎月更新）。一覧が取れない・範囲外・取得に失敗したときは、今までどおり Overpass を使う
 // 地域の範囲表（西, 南, 東, 北）。地域を足すときは、ここに1行足す。regions を空にすると、区画データを使わない
 const TILE = {cache:new Map(), regions:[
   {name:'関東', base:'https://fictitious-mika.github.io/guruguri-data/',        bbox:[138.35, 34.85, 141.0, 37.2]},
   {name:'関西', base:'https://fictitious-mika.github.io/guruguri-data-kansai/', bbox:[134.2, 33.4, 136.5, 35.8]},
-  {name:'東海', base:'https://fictitious-mika.github.io/guruguri-data-tokai/',  bbox:[135.85, 33.7, 139.2, 36.5]}
+  {name:'東海', base:'https://fictitious-mika.github.io/guruguri-data-tokai/',  bbox:[135.85, 33.7, 139.2, 36.5]},
+  {name:'北陸・甲信越', base:'https://fictitious-mika.github.io/guruguri-data-hokuriku/', bbox:[135.4, 35.15, 139.95, 38.6]},
+  {name:'東北', base:'https://fictitious-mika.github.io/guruguri-data-tohoku/', bbox:[139.5, 36.75, 142.1, 41.6]},
+  {name:'中国', base:'https://fictitious-mika.github.io/guruguri-data-chugoku/', bbox:[130.75, 33.7, 134.5, 36.4]},
+  {name:'四国', base:'https://fictitious-mika.github.io/guruguri-data-shikoku/', bbox:[132.0, 32.7, 134.85, 34.6]},
+  {name:'九州', base:'https://fictitious-mika.github.io/guruguri-data-kyushu/', bbox:[128.6, 30.2, 132.1, 34.8]},
+  {name:'北海道', base:'https://fictitious-mika.github.io/guruguri-data-hokkaido/', bbox:[139.3, 41.3, 145.9, 45.6]},
+  {name:'沖縄・奄美', base:'https://fictitious-mika.github.io/guruguri-data-okinawa/', bbox:[122.9, 24.0, 131.4, 28.6]}
 ]};
 // その地点を含む地域の一覧（地域の境目は重なるので、複数のこともある）
 const tileRegions = (lat, lon) => TILE.regions.filter(g => lon >= g.bbox[0] && lat >= g.bbox[1] && lon <= g.bbox[2] && lat <= g.bbox[3]);
